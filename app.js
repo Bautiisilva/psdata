@@ -143,34 +143,15 @@ const lev=(a,b)=>{const m=a.length,n=b.length;if(Math.abs(m-n)>2)return 9;let p=
 const topOf=(a,k)=>{const c=new Map();a.forEach(x=>{if(x[k])c.set(x[k],(c.get(x[k])||0)+1)});const t=[...c].sort((p,q)=>q[1]-p[1])[0];return t?t[0]:'—'};
 /* conexión y sesión de usuario */
 const pubH=()=>({apikey:CFG.key,...(CFG.key.startsWith('sb_')?{}:{Authorization:'Bearer '+CFG.key})});
-let AUTH=lsGet(AK,null);
-const setAuth=a=>{AUTH=a;lsSet(AK,a)};
+/* sin login: todo usa la clave pública */
+try{localStorage.removeItem(AK);localStorage.removeItem(PK)}catch(e){}
 const jerr=async r=>{const t=await r.text();let j={};try{j=JSON.parse(t)}catch(e){}const e=new Error(j.message||j.error_description||j.msg||j.error||('HTTP '+r.status));e.status=r.status;throw e};
-async function tok(grant,body){const r=await fetch(BASE+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{...pubH(),'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)await jerr(r);const j=await r.json();
-return{access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||Math.floor(Date.now()/1000)+(j.expires_in||3600),uid:j.user&&j.user.id}}
-let refP=null;
-const refresh=()=>refP||(refP=tok('refresh_token',{refresh_token:AUTH.refresh_token}).then(a=>setAuth({...AUTH,...a})).catch(e=>{if(e.status&&e.status<500)setAuth(null);else throw e}).finally(()=>{refP=null}));
-async function hdr(){if(AUTH&&Date.now()/1000>AUTH.expires_at-60)await refresh();return AUTH?{apikey:CFG.key,Authorization:'Bearer '+AUTH.access_token}:pubH()}
-async function req(path,o={},retry=true){const r=await fetch(BASE+path,{...o,headers:{...(await hdr()),...(o.headers||{})}});
-if(r.status===401&&AUTH&&retry){await refresh();if(AUTH)return req(path,o,false)}
+async function req(path,o={}){const r=await fetch(BASE+path,{...o,headers:{...pubH(),...(o.headers||{})}});
 if(!r.ok)await jerr(r);const t=await r.text();try{return t?JSON.parse(t):null}catch(e){return t}}
 const J={'Content-Type':'application/json'};
 const api=(q,o={})=>req('/rest/v1/sesiones'+q,{...o,headers:{...J,...(o.headers||{})}});
 const rpc=(fn,b)=>req('/rest/v1/rpc/'+fn,{method:'POST',headers:J,body:JSON.stringify(b)});
 const stor=(path,o={})=>req('/storage/v1/object/'+BK+'/'+path,o);
-const getPerfiles=()=>req('/rest/v1/perfiles?select=id,usuario,nombre,rol&order=nombre');
-async function login(u,p){const a=await tok('password',{email:String(u).trim().toLowerCase()+DOM,password:p});setAuth(a);
-const[pf]=await req('/rest/v1/perfiles?select=id,usuario,nombre,rol&id=eq.'+a.uid);if(!pf){setAuth(null);throw new Error('Esta cuenta no tiene perfil. Pedile al administrador que la revise.')}setAuth({...AUTH,perfil:pf})}
-async function whoami(){try{const[pf]=await req('/rest/v1/perfiles?select=id,usuario,nombre,rol&id=eq.'+AUTH.uid);if(pf)setAuth({...AUTH,perfil:pf});else setAuth(null)}catch(e){/* sin conexión: usa el perfil guardado */}return AUTH}
-function logout(){if(AUTH)fetch(BASE+'/auth/v1/logout',{method:'POST',headers:{apikey:CFG.key,Authorization:'Bearer '+AUTH.access_token}}).catch(()=>{});setAuth(null);lsSet(SK,pendientes());lsSet(PK,null);location.reload()}
-const ubar=()=>AUTH&&AUTH.perfil?`<div class="ubar"><span>Conectado como <b>${esc(AUTH.perfil.nombre)}</b> <span class="mut">@${esc(AUTH.perfil.usuario)}${AUTH.perfil.rol==='admin'?' · administrador':''}</span></span><button type="button" class="ghost" id="lo">Salir</button></div>`:'';
-const bindUbar=()=>{const b=$('#lo');if(b)b.onclick=logout};
-function gate(v,title,sub,done){v.innerHTML=`<form class="card col login" id="lf"><h2>${title}</h2><p class="mut">${sub}</p>
-<label>Usuario<input name="u" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
-<label>Contraseña<input name="p" type="password" autocomplete="current-password" required></label>
-<button class="cta" type="submit">Entrar</button><div class="mut" id="lm" role="status"></div></form>`;
-$('#lf').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),b=e.target.querySelector('button');b.disabled=true;$('#lm').textContent='Entrando…';
-try{await login(f.get('u'),f.get('p'));done()}catch(err){$('#lm').textContent=/invalid login/i.test(err.message)?'Usuario o contraseña incorrectos.':/fetch/i.test(err.message)?'No hay conexión. Probá de nuevo.':err.message;b.disabled=false}}}
 /* archivos (privados: se descargan con un link temporal) */
 const flink=(x,txt)=>x.archivo&&CLOUD?`<button type="button" class="file" data-file="${esc(x.archivo)}" data-name="${esc(x.archivo_nombre||'')}">${txt}</button>`:'';
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-file]');if(!b)return;const old=b.innerHTML;b.textContent='Abriendo…';b.disabled=true;
@@ -179,16 +160,13 @@ location.href=BASE+'/storage/v1'+(j.signedURL||j.signedUrl)+'&download='+encodeU
 catch(err){alert('No se pudo descargar el archivo: '+err.message)}b.innerHTML=old;b.disabled=false});
 /* Sesiones (solo administrador) */
 async function vS(v){
-if(CLOUD&&!AUTH){const np=pendientes().length;gate(v,'Ingresá como administrador','La carga de sesiones es solo para el administrador. Los pilotos ven sus tandas en Drivers.',()=>vS(v));if(np)$('#lf h2').insertAdjacentHTML('afterend',`<div class="sync warn">Hay ${np} ${np===1?'sesión guardada':'sesiones guardadas'} solo en este navegador. Ingresá como administrador y se suben solas. No borres los datos del navegador hasta que se suban.</div>`);return}
-if(CLOUD){await whoami();if(!AUTH)return vS(v);
-if(AUTH.perfil.rol!=='admin'){v.innerHTML=ubar()+`<div class="card"><h2 class="h2">Solo para el administrador</h2><p>Tus tandas están en tu perfil.</p><a class="cta" href="drivers.html">Ir a Drivers</a></div>`;bindUbar();return}}
-let S=loadS(),P=lsGet(PK,[]),filt='',busy=false,again=false,editId=null;const open=new Set();
+let S=loadS(),P=[],filt='',busy=false,again=false,editId=null;const open=new Set();
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 const now=new Date(),pad=n=>String(n).padStart(2,'0'),hoy=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,hora=`${pad(now.getHours())}:${pad(now.getMinutes())}`;
 const dl=(id,a)=>`<datalist id="${id}">${[...new Set(a)].map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`;
 const lastOf=k=>S.length?S[S.length-1][k]:'';
 const sel=(name,list,ph)=>`<select name="${name}" required><option value="" disabled${list.includes(lastOf(name))?'':' selected'}>${ph}</option>${list.map(t=>`<option${t===lastOf(name)?' selected':''}>${esc(t)}</option>`).join('')}</select>`;
-v.innerHTML=ubar()+`<div class="ses"><form class="card col" id="fs" autocomplete="off"><h2 id="fsh">Nueva sesión</h2><div class="editbar" id="eb" hidden></div>
+v.innerHTML=`<div class="ses"><form class="card col" id="fs" autocomplete="off"><h2 id="fsh">Nueva sesión</h2><div class="editbar" id="eb" hidden></div>
 <label>Piloto<span id="pwrap"></span></label>
 <div class="pair"><label>Fecha<input name="fecha" type="date" required value="${hoy}"></label><label>Hora de la sesión<input name="hora" type="time" required value="${hora}"></label></div>
 <label>Pista${sel('pista',PISTAS,'Elegí la pista')}</label>
@@ -204,7 +182,7 @@ v.innerHTML=ubar()+`<div class="ses"><form class="card col" id="fs" autocomplete
 <div class="sync" id="sync" role="status"></div>
 <div class="tw"><table class="db"><thead><tr><th>Piloto</th><th>Fecha</th><th>Hora</th><th class="c">Tanda</th><th>Pista</th><th>Kart</th><th>Tipo</th><th>Mejor vuelta</th><th>Teórica</th><th>Archivo</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div></div>
 <aside class="card col" aria-labelledby="dh"><h2 id="dh">Drivers sessions</h2><div id="dv"></div></aside></div>
-<div id="dls"></div>`;bindUbar();
+<div id="dls"></div>`;
 const setSt=(k,t)=>{const e=$('#sync');e.className='sync '+k;e.textContent=t};
 let okNew='';
 const known=()=>{const acc=P.filter(p=>p.rol==='piloto').map(p=>p.nombre);return{acc,all:[...new Set([...acc,...S.map(x=>x.piloto)])]}};
@@ -248,10 +226,10 @@ drawD()};
 async function sync(){if(!CLOUD)return;if(busy){again=true;return}busy=true;setSt('busy','Sincronizando con la nube…');
 try{const pend=S.filter(x=>x.p);
 if(pend.length)await api('?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=minimal'},body:JSON.stringify(pend.map(({p,...x})=>({...x,pista:x.pista||null,archivo:x.archivo||null,archivo_nombre:x.archivo_nombre||null,mejor_vuelta:x.mejor_vuelta!=null?x.mejor_vuelta:null,tanda:x.tanda!=null?+x.tanda:null,neumaticos:x.neumaticos||null,condicion:x.condicion||null,vuelta_teorica:x.vuelta_teorica!=null?x.vuelta_teorica:null,microsectores:x.microsectores||null,vueltas:Array.isArray(x.vueltas)?x.vueltas:null,kart:parseInt(x.kart,10)||0})))});
-const[rows0,pf]=await Promise.all([api(COLS),getPerfiles()]),rows=rows0.map(norm),ids=new Set(rows.map(x=>x.id)),sent=new Set(pend.map(x=>x.id));
-S=[...rows,...S.filter(x=>x.p&&!ids.has(x.id)&&!sent.has(x.id))];saveS(S);P=pf;lsSet(PK,P);
+const rows0=await api(COLS),rows=rows0.map(norm),ids=new Set(rows.map(x=>x.id)),sent=new Set(pend.map(x=>x.id));
+S=[...rows,...S.filter(x=>x.p&&!ids.has(x.id)&&!sent.has(x.id))];saveS(S);
 setSt('ok',`Guardado en la nube · ${S.length} ${S.length===1?'sesión':'sesiones'}`)}
-catch(e){if(!AUTH){location.reload();return}setSt('err',`Sin conexión con la base de datos (${e.message}). Las sesiones quedan en este dispositivo y se suben solas cuando vuelva la conexión.`)}
+catch(e){setSt('err',`Sin conexión con la base de datos (${e.message}). Las sesiones quedan en este dispositivo y se suben solas cuando vuelva la conexión.`)}
 busy=false;drawP();draw();if(again){again=false;sync()}}
 drawP();draw();if(CLOUD)sync();else setSt('warn','Guardadas solo en este navegador. Para que queden guardadas siempre, conectá la base de datos (pasos en LEEME.txt).');
 addEventListener('online',sync);document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});setInterval(()=>{if(!document.hidden)sync()},60000);
@@ -311,52 +289,28 @@ return`<h2 class="pn">${esc(nombre)}</h2><div class="stats">${st('tandas',a.leng
 ${fechas.map(f=>{const t=dias[f].slice().sort((p,q)=>((+p.tanda||99)-(+q.tanda||99))||p.hora.localeCompare(q.hora));return`<section class="dia"><h3>${flong(f)} <span class="mut">· ${t.length} ${t.length===1?'tanda':'tandas'}</span></h3>
 <ol class="tandas">${t.map((x,i)=>`<li><b>${tLbl(x.tanda||i+1)} · ${esc(x.hora)}</b><span>${x.pista?esc(x.pista)+' · ':''}kart #${esc(x.kart)}</span><span class="mut">${esc(x.tipo)} · ${esc(x.motor)}${x.neumaticos?' · '+esc(x.neumaticos):''}${x.condicion?' · '+esc(x.condicion):''}${x.mejor_vuelta!=null?' · mejor vuelta <b class="tl">'+fmtLap(x.mejor_vuelta)+'</b>':''}${x.vueltas&&x.vueltas.length?' · '+x.vueltas.length+' vueltas':''}</span>${flink(x,'📎 Descargar archivo')}</li>`).join('')}</ol></section>`}).join('')}`}
 async function vDr(v){
-if(!CLOUD){v.innerHTML='<div class="card"><p>Para usar cuentas de pilotos hace falta conectar la base de datos (pasos en LEEME.txt).</p></div>';return}
-if(!AUTH)return gate(v,'Ingresá a tu perfil','Usá el usuario y la contraseña que te dio tu entrenador.',()=>vDr(v));
-await whoami();if(!AUTH)return vDr(v);
-const me=AUTH.perfil,admin=me.rol==='admin';let S=lsGet(SK,[]).filter(x=>!x.p),P=lsGet(PK,[]),ver=admin?lsGet('psdata-ver',''):me.nombre,stamp='';
-v.innerHTML=ubar()+(admin?`<div class="dad"><div class="stack"><form class="card col" id="fc" autocomplete="off"><h2>Nuevo driver</h2>
-<label>Nombre del piloto<input name="n" list="dln" required placeholder="Como lo cargás en Sesiones"></label>
-<label>Usuario<input name="u" required autocapitalize="none" autocorrect="off" spellcheck="false" pattern="[a-zA-Z0-9._\\-]{3,30}" title="De 3 a 30 letras, números, punto, guion o guion bajo" placeholder="Ej: tomas"></label>
-<label>Contraseña<span class="pw"><input name="c" required minlength="6" autocomplete="off" placeholder="Mínimo 6 caracteres"><button type="button" class="ghost" id="gen">Generar</button></span></label>
-<button class="cta" type="submit">Crear cuenta</button><div class="mut" id="cm" role="status"></div></form>
-<div class="card col"><h2>Drivers <span class="mut" id="pc"></span></h2><div id="pl"></div></div></div>
-<div class="card col" id="pf"></div></div><datalist id="dln"></datalist>`:`<div class="card col solo" id="pf"></div>`)+`<p class="mut upd" id="up"></p>`;bindUbar();
-const drawPf=()=>{const el=$('#pf');if(admin&&!ver){el.innerHTML='<h2>Perfil</h2><p class="mut">Tocá un driver de la lista para ver su perfil tal como lo ve él.</p>';return}el.innerHTML=perfilHTML(ver,S)};
-const drawList=()=>{if(!admin)return;const cnt=n=>S.filter(x=>x.piloto===n).length,ps=P.filter(p=>p.rol==='piloto'),acc=new Set(P.map(p=>p.nombre));
-$('#pc').textContent='· '+ps.length;
-$('#pl').innerHTML=(ps.length?ps.map(p=>`<div class="acc${p.nombre===ver?' on':''}"><button type="button" class="an" data-ver="${esc(p.nombre)}"><b>${esc(p.nombre)}</b><span class="mut">@${esc(p.usuario)} · ${cnt(p.nombre)} ${cnt(p.nombre)===1?'tanda':'tandas'}</span></button>
-<button type="button" class="ghost sm" data-pw="${p.id}" data-n="${esc(p.nombre)}">Contraseña</button><button type="button" class="del" data-rm="${p.id}" data-n="${esc(p.nombre)}" aria-label="Borrar la cuenta de ${esc(p.nombre)}">✕</button></div>`).join(''):'<p class="mut">Todavía no creaste ninguna cuenta.</p>')
-+(()=>{const sin=[...new Set(S.map(x=>x.piloto))].filter(n=>!acc.has(n));return sin.length?`<p class="mut sin">Con sesiones pero sin cuenta: ${sin.map(n=>`<button type="button" class="chipb" data-pre="${esc(n)}">${esc(n)}</button>`).join(' ')}</p>`:''})();
-$('#dln').innerHTML=[...new Set(S.map(x=>x.piloto))].filter(n=>!acc.has(n)).map(n=>`<option value="${esc(n)}">`).join('')};
-async function load(){try{const[r,pf]=await Promise.all([api(COLS),admin?getPerfiles():Promise.resolve(P)]);S=r.map(norm);if(admin){P=pf;lsSet(PK,P);const ids=new Set(S.map(x=>x.id));lsSet(SK,[...S,...pendientes().filter(x=>!ids.has(x.id))])}
+if(!CLOUD){v.innerHTML='<div class="card"><p>Para ver los perfiles hace falta conectar la base de datos (pasos en LEEME.txt).</p></div>';return}
+let S=lsGet(SK,[]).filter(x=>!x.p),ver=lsGet('psdata-ver',''),stamp='';
+v.innerHTML=`<div class="dad"><div class="card col"><h2>Drivers <span class="mut" id="pc"></span></h2><div id="pl"></div></div>
+<div class="card col" id="pf"></div></div><p class="mut upd" id="up"></p>`;
+const names=()=>{const c=new Map();S.forEach(x=>{if(x.piloto)c.set(x.piloto,(c.get(x.piloto)||0)+1)});return[...c].sort((a,b)=>a[0].localeCompare(b[0]))};
+const drawPf=()=>{const el=$('#pf');if(!ver||!S.some(x=>x.piloto===ver)){el.innerHTML='<h2>Perfil</h2><p class="mut">Tocá un driver de la lista para ver su perfil.</p>';return}el.innerHTML=perfilHTML(ver,S)};
+const drawList=()=>{const ns=names();$('#pc').textContent='· '+ns.length;
+$('#pl').innerHTML=ns.length?ns.map(([n,k])=>`<div class="acc${n===ver?' on':''}"><button type="button" class="an" data-ver="${esc(n)}"><b>${esc(n)}</b><span class="mut">${k} ${k===1?'tanda':'tandas'}</span></button></div>`).join(''):'<p class="mut">Todavía no hay sesiones cargadas.</p>'};
+async function load(){try{S=(await api(COLS)).map(norm);const ids=new Set(S.map(x=>x.id));lsSet(SK,[...S,...pendientes().filter(x=>!ids.has(x.id))]);
 const d=new Date();stamp=`Actualizado a las ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}. Se actualiza solo.`}
-catch(e){if(!AUTH){location.reload();return}stamp='Sin conexión: mostrando lo último guardado.'}
+catch(e){stamp='Sin conexión: mostrando lo último guardado.'}
 $('#up').textContent=stamp;drawList();drawPf()}
 drawList();drawPf();load();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});setInterval(()=>{if(!document.hidden)load()},60000);addEventListener('online',load);
-if(!admin)return;
-const cm=$('#cm');
-$('#gen').onclick=()=>{const c='abcdefghjkmnpqrstuvwxyz23456789',r=crypto.getRandomValues(new Uint8Array(8));$('#fc').c.value=[...r].map(x=>c[x%c.length]).join('')};
-$('#fc').onsubmit=async e=>{e.preventDefault();const f=e.target,n=f.n.value.trim(),u=f.u.value.trim().toLowerCase(),c=f.c.value,b=f.querySelector('.cta');b.disabled=true;cm.textContent='Creando cuenta…';
-try{await rpc('crear_usuario',{p_usuario:u,p_clave:c,p_nombre:n,p_rol:'piloto'});cm.innerHTML=`Cuenta creada. Pasale a <b>${esc(n)}</b>: usuario <b>${esc(u)}</b> · contraseña <b>${esc(c)}</b>`;f.reset();ver=n;lsSet('psdata-ver',n);await load()}
-catch(err){cm.textContent='No se pudo crear: '+err.message}b.disabled=false};
-$('#pl').onclick=async e=>{const t=e.target.closest('button');if(!t)return;
-if(t.dataset.ver!==undefined){ver=t.dataset.ver;lsSet('psdata-ver',ver);drawList();drawPf();if(innerWidth<900)$('#pf').scrollIntoView({behavior:'smooth'});return}
-if(t.dataset.pre!==undefined){$('#fc').n.value=t.dataset.pre;$('#fc').u.value=slug(t.dataset.pre).toLowerCase();$('#fc').u.focus();return}
-if(t.dataset.pw){const c=prompt(`Nueva contraseña para ${t.dataset.n} (mínimo 6 caracteres):`);if(c==null)return;
-try{await rpc('cambiar_clave',{p_id:t.dataset.pw,p_clave:c});cm.innerHTML=`Contraseña de <b>${esc(t.dataset.n)}</b> cambiada a <b>${esc(c)}</b>.`}catch(err){cm.textContent='No se pudo cambiar: '+err.message}return}
-if(t.dataset.rm){if(!confirm(`¿Borrar la cuenta de ${t.dataset.n}? Ya no va a poder entrar. Sus sesiones no se borran.`))return;
-try{await rpc('eliminar_usuario',{p_id:t.dataset.rm});cm.textContent=`Cuenta de ${t.dataset.n} borrada.`;if(ver===t.dataset.n){ver='';lsSet('psdata-ver','')}await load()}catch(err){cm.textContent='No se pudo borrar: '+err.message}}}}
+$('#pl').onclick=e=>{const t=e.target.closest('[data-ver]');if(!t)return;ver=t.dataset.ver;lsSet('psdata-ver',ver);drawList();drawPf();if(innerWidth<900)$('#pf').scrollIntoView({behavior:'smooth'})}}
 /* Ranking (datos reales: mejor vuelta de cada sesión) */
 async function vR(v){
 if(!CLOUD){v.innerHTML='<div class="card"><p>Para el ranking hace falta conectar la base de datos (pasos en LEEME.txt).</p></div>';return}
-if(!AUTH)return gate(v,'Ingresá para ver el ranking','Usá tu usuario y contraseña de psData.',()=>vR(v));
-await whoami();if(!AUTH)return vR(v);
-const me=AUTH.perfil;let R=lsGet('psdata-rank',[]),fP=lsGet('psdata-rank-pista',''),fT=lsGet('psdata-rank-tipo',''),fD='',stamp='';
-v.innerHTML=ubar()+`<div class="card rf"><label>Pista<select id="rp"></select></label><label>Tipo de kart<select id="rt"></select></label></div>
+const me={nombre:''};let R=lsGet('psdata-rank',[]),fP=lsGet('psdata-rank-pista',''),fT=lsGet('psdata-rank-tipo',''),fD='',stamp='';
+v.innerHTML=`<div class="card rf"><label>Pista<select id="rp"></select></label><label>Tipo de kart<select id="rt"></select></label></div>
 <div class="rk"><section class="card col"><div class="head"><h2>Ranking del día</h2><select id="rd" aria-label="Día"></select></div><div id="rday"></div></section>
-<section class="card col"><h2>Récords globales</h2><p class="mut sm">La mejor vuelta de cada piloto en esta pista, separada por tipo de kart. Si alguien la baja, se actualiza sola.</p><div id="rglo"></div></section></div><p class="mut upd" id="up"></p>`;bindUbar();
+<section class="card col"><h2>Récords globales</h2><p class="mut sm">La mejor vuelta de cada piloto en esta pista, separada por tipo de kart. Si alguien la baja, se actualiza sola.</p><div id="rglo"></div></section></div><p class="mut upd" id="up"></p>`;
 const opts=(el,list,cur,todas)=>{el.innerHTML=(todas?`<option value="">${todas}</option>`:'')+list.map(x=>`<option${x===cur?' selected':''}>${esc(x)}</option>`).join('')};
 const best=rows=>{const m=new Map();rows.forEach(x=>{const b=m.get(x.piloto);if(!b||x.mejor_vuelta<b.mejor_vuelta||(x.mejor_vuelta===b.mejor_vuelta&&x.fecha<b.fecha))m.set(x.piloto,x)});return[...m.values()].sort((a,b)=>a.mejor_vuelta-b.mejor_vuelta||a.fecha.localeCompare(b.fecha))};
 const tabla=(rows,extra)=>{if(!rows.length)return'<p class="mut">Todavía no hay tiempos cargados acá.</p>';const p1=rows[0].mejor_vuelta;
@@ -375,7 +329,7 @@ return sec(t,bd.length,tabla(bd,{h:'Tandas',c:x=>cnt(x.piloto),badge:x=>Gt[0]&&G
 $('#rglo').innerHTML=cats.map(t=>{const Gt=best(F.filter(x=>x.tipo===t));return sec(t,Gt.length,tabla(Gt,{h:'Fecha',c:x=>fdate(x.fecha),badge:(x,i)=>i===0?' <span class="bdg rec">Récord</span>':''}))}).join('')||vacio;$('#up').textContent=stamp};
 async function load(){try{R=(await rpc('ranking_datos',{})||[]).map(x=>({piloto:x.piloto,fecha:String(x.fecha).slice(0,10),pista:x.pista,tipo:x.tipo,mejor_vuelta:Number(x.mejor_vuelta)}));lsSet('psdata-rank',R);
 const d=new Date();stamp=`Actualizado a las ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}. Se actualiza solo.`}
-catch(e){if(!AUTH){location.reload();return}stamp='Sin conexión: mostrando lo último guardado.'}draw()}
+catch(e){stamp='Sin conexión: mostrando lo último guardado.'}draw()}
 $('#rp').onchange=e=>{fP=e.target.value;lsSet('psdata-rank-pista',fP);fD='';draw()};$('#rt').onchange=e=>{fT=e.target.value;lsSet('psdata-rank-tipo',fT);fD='';draw()};$('#rd').onchange=e=>{fD=e.target.value;draw()};
 draw();load();document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});setInterval(()=>{if(!document.hidden)load()},60000);addEventListener('online',load)}
 /* Herramientas de telemetría compartidas */
@@ -624,18 +578,16 @@ function slowIn(R,c){if(!c.otros.length)return null;const w=c.otros.reduce((p,q)
 const itH=(i,R)=>{if(typeof i==='string')return esc(i);let pic='';try{pic=i.c&&R&&R.P?cornerSVG(R,i):(i.pic&&PICS[i.pic]||'')}catch(e){pic=i.pic&&PICS[i.pic]||''}return`<div class="tipc">${pic?`<div class="pic">${pic}</div>`:''}<div class="tipt">${esc(i.t)}</div></div>`};
 async function vCoach(v){
 if(!CLOUD){v.innerHTML='<div class="card"><p>Para el Coach hace falta conectar la base de datos.</p></div>';return}
-if(!AUTH)return gate(v,'Ingresá para ver el Coach','Usá tu usuario y contraseña de psData.',()=>vCoach(v));
-await whoami();if(!AUTH)return vCoach(v);
-v.innerHTML=ubar()+'<div class="card"><p class="mut">Cargando datos…</p></div>';bindUbar();
-let S=[];try{S=(await api(COLS)).map(norm).filter(x=>x.archivo&&/\.csv$/i.test(x.archivo)).sort(desc)}catch(e){v.innerHTML=ubar()+'<div class="card"><p class="mut">No se pudieron cargar las sesiones. Probá recargar.</p></div>';bindUbar();return}
-if(!S.length){v.innerHTML=ubar()+'<div class="card"><p>Todavía no hay sesiones con CSV. Cuando cargues una en Sesiones con el archivo de la MyChron, acá aparece con sus observaciones.</p></div>';bindUbar();return}
+v.innerHTML='<div class="card"><p class="mut">Cargando datos…</p></div>';
+let S=[];try{S=(await api(COLS)).map(norm).filter(x=>x.archivo&&/\.csv$/i.test(x.archivo)).sort(desc)}catch(e){v.innerHTML='<div class="card"><p class="mut">No se pudieron cargar las sesiones. Probá recargar.</p></div>';return}
+if(!S.length){v.innerHTML='<div class="card"><p>Todavía no hay sesiones con CSV. Cuando cargues una en Sesiones con el archivo de la MyChron, acá aparece con sus observaciones.</p></div>';return}
 let cur=lsGet('psdata-coach','');if(!S.some(x=>x.id===cur))cur=S[0].id;let refId='',open=new Set([S.find(x=>x.id===cur).piloto]),obsCache='';
-v.innerHTML=ubar()+`<div class="coach"><aside class="card col cdata"><h2>Datos</h2><p class="mut sm">Sesiones guardadas con su CSV, por piloto y día.</p><div id="co-tree"></div></aside>
+v.innerHTML=`<div class="coach"><aside class="card col cdata"><h2>Datos</h2><p class="mut sm">Sesiones guardadas con su CSV, por piloto y día.</p><div id="co-tree"></div></aside>
 <section class="cmid"><div class="card col"><div class="head"><h2 id="co-tit">Sesión</h2></div><div class="mut" id="co-sub"></div><label class="refl">Comparar con <span class="opt">(opcional)</span><select id="co-ref"></select></label><div id="co-sum"></div></div>
 <div class="card col"><h2>Mapa de curvas</h2><p class="mut sm">Cada curva va del color de cuánto tiempo se pierde ahí.</p><div id="co-map"></div></div>
 <div class="card col" id="co-cv"><div class="head"><h2>Ver curva de cerca</h2><select id="co-cs" aria-label="Elegí la curva"></select></div><div id="co-cvb"></div></div>
 <div class="card col"><h2>Vueltas</h2><div id="co-laps"></div></div></section>
-<aside class="card col cobs"><div class="head"><h2>📄 Observaciones</h2><button type="button" class="ghost" id="co-dl">Descargar</button></div><div id="co-obs" class="obs"></div></aside></div>`;bindUbar();
+<aside class="card col cobs"><div class="head"><h2>📄 Observaciones</h2><button type="button" class="ghost" id="co-dl">Descargar</button></div><div id="co-obs" class="obs"></div></aside></div>`;
 const tree=()=>{const g={};S.forEach(x=>((g[x.piloto]=g[x.piloto]||{})[x.fecha]=g[x.piloto][x.fecha]||[]).push(x));
 $('#co-tree').innerHTML=Object.keys(g).sort((a,b)=>a.localeCompare(b)).map(p=>`<details class="cpil" data-p="${esc(p)}"${open.has(p)?' open':''}><summary>${esc(p)} <span class="mut">· ${Object.values(g[p]).flat().length}</span></summary>${Object.keys(g[p]).sort().reverse().map(f=>`<div class="cdia">${fdate(f)}</div>${g[p][f].sort((a,b)=>(a.tanda||0)-(b.tanda||0)).map(x=>`<button type="button" class="ctan${x.id===cur?' on':''}" data-id="${esc(x.id)}"><span>${x.tanda?tLbl(x.tanda):x.hora}</span><span class="t">${x.mejor_vuelta!=null?fmtLap(x.mejor_vuelta):''}</span><span class="mut">${esc(x.pista||'')}</span></button>`).join('')}`).join('')}</details>`).join('')};
 $('#co-tree').addEventListener('toggle',e=>{const p=e.target.dataset&&e.target.dataset.p;if(p!==undefined)e.target.open?open.add(p):open.delete(p)},true);
@@ -702,8 +654,8 @@ return null}
 async function vTeo(el){
 el.innerHTML=`<section class="card col teoc"><div class="head"><h2>Vuelta teórica</h2><select id="teo-s" aria-label="Tanda" hidden></select></div><p class="mut sm">Juntando los mejores microsectores de todas las vueltas de una tanda: la vuelta más rápida que el piloto ya hizo por partes.</p><div id="teo-v"></div></section>`;
 const v=$('#teo-v'),sel=$('#teo-s');
-if(!CLOUD||!AUTH){v.innerHTML='<p class="mut">Ingresá con tu usuario (en Drivers) para ver la vuelta teórica de tus sesiones.</p>';return}
-let S=[],teoId='',run=0;const admin=AUTH.perfil&&AUTH.perfil.rol==='admin';
+if(!CLOUD){v.innerHTML='<p class="mut">Conectá la base de datos para ver la vuelta teórica de las sesiones.</p>';return}
+let S=[],teoId='',run=0;const admin=true;
 const load=async()=>{S=(await api(COLS)).map(norm).filter(x=>x.archivo&&/\.csv$/i.test(x.archivo)).sort(porCarga)};
 const fill=()=>{if(!S.length){sel.hidden=true;v.innerHTML='<p class="mut">Cuando guardes una sesión con el CSV de la MyChron, acá aparece su vuelta teórica.</p>';return false}
 sel.hidden=false;if(!S.some(x=>x.id===teoId))teoId=S[0].id;
@@ -752,7 +704,7 @@ el.innerHTML=`<section class="card col gpsc"><div class="head"><h2>GPS de la tan
 <div class="gwrap" id="gs-wrap" hidden><div class="gmap" id="gs-map"></div><div class="gchart"><div id="gs-chart"></div><div class="read" id="gs-read"></div></div></div>
 <p class="mut" id="gs-msg"></p></section>`;
 const msg=t=>{$('#gs-msg').textContent=t||''};let TD=null,lap=null,lap2=null,chJ=null,cur=0,TD2=null,L2=[],name2='',P2=null,SAVED=[],ORI=null;
-msg(CLOUD&&AUTH?'Elegí una sesión guardada con su CSV, o abrí un CSV de la compu.':'Abrí un CSV exportado de la MyChron. Si ingresás con tu usuario (en Drivers), también podés elegir tus sesiones guardadas.');
+msg(CLOUD?'Elegí una sesión guardada con su CSV, o abrí un CSV de la compu.':'Abrí un CSV exportado de la MyChron.');
 const vcol=(v,a,b)=>{const t=Math.max(0,Math.min(1,(v-a)/((b-a)||1)));return`rgb(${Math.round(228+(45-228)*t)},${Math.round(56+(212-56)*t)},${Math.round(74+(191-74)*t)})`};
 const laps=()=>telLaps(TD);
 let L=[];
@@ -824,14 +776,14 @@ if(v.startsWith('b:')){const x=L2[+v.slice(2)];lap2=mk2(TD2,x,()=>P2,`${name2} �
 if(v.startsWith('s:')){const x=SAVED.find(r=>r.id===v.slice(2));if(!x)return;msg('Bajando el CSV de '+x.piloto+'…');try{const j=await req('/storage/v1/object/sign/'+BK+'/'+x.archivo,{method:'POST',headers:J,body:JSON.stringify({expiresIn:120})});const r=await fetch(BASE+'/storage/v1'+(j.signedURL||j.signedUrl));if(!r.ok)throw new Error('HTTP '+r.status);load2(await r.text(),`${x.piloto} ${fdate(x.fecha)}${x.tanda?' · '+tLbl(x.tanda):''}`)}catch(err){msg('No se pudo bajar el archivo: '+err.message);fillLap2()}}};
 $('#gs-file2').onchange=async e=>{const f=e.target.files[0];if(!f)return;msg('Leyendo '+f.name+'…');try{load2(await f.text(),f.name.replace(/\.csv$/i,''))}catch(err){msg('No pude leer el archivo: '+err.message)}e.target.value=''};$('#gs-ch').onchange=e=>{chJ=+e.target.value;if(lap2){drawCmp();setCmp(CS)}else{drawChart();setCur(Math.max(lap.a,Math.min(cur,lap.b-1)))}};
 $('#gs-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;msg('Leyendo '+f.name+'…');try{load(await f.text(),f.name)}catch(err){msg('No pude leer el archivo: '+err.message)}e.target.value=''};
-if(CLOUD&&AUTH){(async()=>{try{const rows=(await api(COLS)).map(norm).filter(x=>x.archivo&&/\.csv$/i.test(x.archivo)).sort(desc);SAVED=rows;if(TD)fillLap2();if(!rows.length)return;const sel=$('#gs-ses');
+if(CLOUD){(async()=>{try{const rows=(await api(COLS)).map(norm).filter(x=>x.archivo&&/\.csv$/i.test(x.archivo)).sort(desc);SAVED=rows;if(TD)fillLap2();if(!rows.length)return;const sel=$('#gs-ses');
 sel.innerHTML='<option value="">Elegí una sesión…</option>'+rows.map(x=>`<option value="${esc(x.id)}">${esc(x.piloto)} · ${fdate(x.fecha)}${x.tanda?' · '+tLow(x.tanda):''}${x.pista?' · '+esc(x.pista):''}</option>`).join('');sel.hidden=false;
 sel.onchange=async()=>{const x=rows.find(r=>r.id===sel.value);if(!x)return;msg('Bajando el CSV de '+x.piloto+'…');try{const j=await req('/storage/v1/object/sign/'+BK+'/'+x.archivo,{method:'POST',headers:J,body:JSON.stringify({expiresIn:120})});
 const r=await fetch(BASE+'/storage/v1'+(j.signedURL||j.signedUrl));if(!r.ok)throw new Error('HTTP '+r.status);load(await r.text(),`${x.piloto} · ${fdate(x.fecha)}${x.tanda?' · '+tLow(x.tanda):''}`)}catch(err){msg('No se pudo bajar el archivo: '+err.message)}}}catch(e){}})()}}
 const pg=document.body.dataset.page;
-const fn={h:v=>{v.innerHTML=mapSVG(D[0].best,'')},a:v=>CLOUD&&AUTH?vCmp(v):vA(v),r:vR,s:vS,d:vDr,c:vCoach}[pg];
+const fn={h:v=>{v.innerHTML=mapSVG(D[0].best,'')},a:v=>CLOUD?vCmp(v):vA(v),r:vR,s:vS,d:vDr,c:vCoach}[pg];
 const view=()=>{stop();fn($('#view'))};
 if(fn&&$('#view'))view();
 if(pg==='a'&&$('#gpsv'))vGPS($('#gpsv'));
 if(pg==='a'&&$('#teov'))vTeo($('#teov'));
-if(pg==='a'&&!(CLOUD&&AUTH)){const h=document.querySelector('.demo');if(h)h.insertAdjacentHTML('beforeend',' <span class="mut">(datos de ejemplo · ingresá en Drivers para comparar tus sesiones)</span>')}
+

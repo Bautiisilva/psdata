@@ -10,12 +10,11 @@ BASE DE DATOS DE SESIONES (para que queden guardadas siempre)
    En la página Sesiones vas a ver "● Guardado en la nube". Las sesiones que ya tenías en el navegador se suben solas.
 Nota: en el plan gratis, si nadie usa el proyecto por una semana Supabase lo pausa. Los datos no se pierden: lo reactivás desde el panel.
 
-CUENTAS (Drivers)
-8. En Supabase → SQL Editor, pegá y corré cuentas.sql.
-9. Creá tu usuario de administrador corriendo (con tu usuario y contraseña):
-   select public.crear_usuario('tu-usuario', 'tu-contraseña', 'Administrador', 'admin');
-10. Entrá a Drivers con ese usuario y creá la cuenta de cada piloto.
+SIN LOGIN
+8. La página ya no pide usuario ni contraseña. En Supabase → SQL Editor, pegá y corré sinlogin.sql
+   (corrélo después de ranking.sql, tanda.sql y los demás .sql).
+   Ojo: cualquiera con el link puede ver, cargar, editar y borrar sesiones y archivos.
 
 Nota: al cambiar app.js, style.css o config.js, actualizá el número ?v= en los .html para que los celulares bajen la versión nueva.
-11. Para el ranking, corré ranking.sql en el SQL Editor.
+11. Para el ranking, corré ranking.sql y después sinlogin.sql en el SQL Editor.
 12. Para el número de tanda, corré tanda.sql en el SQL Editor.
